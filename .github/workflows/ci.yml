@@ -49,6 +49,9 @@ jobs:
           git submodule sync --recursive
           git submodule update --init --recursive
 
+      - name: Test librime updater
+        run: bash scripts/test-update-librime.sh
+
       - name: Check librime patches
         run: |
           git -C librime apply --check ../patches/librime.patch

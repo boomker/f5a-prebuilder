@@ -6,8 +6,8 @@
 # Usage:
 #   scripts/update-librime.sh [--fix-patch] [--push] [--dry-run]
 #
-#   --fix-patch  Try to adapt patches/librime.patch automatically with
-#                `git apply --3way` and regenerate the patch file.  Conflicting
+#   --fix-patch  Follow upstream file renames, then adapt patches/librime.patch
+#                with `git apply --3way` and regenerate the patch file. Conflicting
 #                hunks that only add lines are re-anchored on the new upstream
 #                side, so upstream refactors of the surrounding code do not
 #                force a manual patch edit.
@@ -130,12 +130,43 @@ PATCH_CHANGED=0
 # on the closest surviving context line.  Hunks that remove or rewrite upstream
 # lines are never guessed at: they abort the script instead.
 
-# Print the body of the patch section for a file relative to the submodule.
+# Follow only renames Git detects between the pinned and updated revisions.
+# Preserve blob IDs so the 3-way merge still uses the original patch base.
+retarget_patch_renames() {
+  local updated
+  updated=$(mktemp)
+  if ! git -C "$SUBMODULE" diff --find-renames --name-status --diff-filter=R \
+      "$OLD_SHA" "$NEW_SHA" | awk -F '\t' '
+      FILENAME == "-" { renamed[$2] = $3; next }
+      /^diff --git / {
+        split($0, paths, " ")
+        file = substr(paths[3], 3)
+        retarget = (paths[4] == "b/" file && file in renamed)
+        if (retarget) {
+          target = renamed[file]
+          print "diff --git a/" target " b/" target
+          print "==> retargeted patch: " file " -> " target > "/dev/stderr"
+          next
+        }
+      }
+      /^@@/ { retarget = 0 }
+      retarget && /^--- / { print "--- a/" target; next }
+      retarget && /^\+\+\+ / { print "+++ b/" target; next }
+      { print }
+    ' - "$PATCH" >"$updated"; then
+    rm -f "$updated"
+    return 1
+  fi
+  cat "$updated" >"$PATCH"
+  rm -f "$updated"
+}
+
+# Print the body of the (possibly retargeted) patch section for a file.
 patch_section() {
-  git show "HEAD:$PATCH" | awk -v f="$1" '
+  awk -v f="$1" '
     /^diff --git / { inside = ($3 == "a/" f); next }
     inside && !/^(index |--- |\+\+\+ )/ { print }
-  '
+  ' "$PATCH"
 }
 
 # Insert the added lines of a purely additive patch section into an existing
@@ -274,6 +305,9 @@ else
     die "$PATCH no longer applies at ${NEW_SHA:0:7}; re-run with --fix-patch or update the patch manually"
   fi
 
+  retarget_patch_renames || die "cannot retarget $PATCH to upstream file renames"
+  old_files=$(sed -n 's|^diff --git a/\(.*\) b/.*|\1|p' "$PATCH" | sort)
+
   info "$PATCH no longer applies; attempting a 3-way merge"
   set +e
   git -C "$SUBMODULE" apply --3way "../$PATCH"
@@ -290,8 +324,6 @@ else
   PATCH_CHANGED=1
 
   # Make sure no hunk/file was silently dropped by the 3-way merge.
-  old_files=$(git show "HEAD:$PATCH" |
-    sed -n 's|^diff --git a/\(.*\) b/.*|\1|p' | sort)
   new_files=$(sed -n 's|^diff --git a/\(.*\) b/.*|\1|p' "$PATCH" | sort)
   [ -n "$new_files" ] || die "regenerated patch is empty"
   if [ "$old_files" != "$new_files" ]; then
