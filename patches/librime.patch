@@ -1,5 +1,5 @@
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 41c28623..4bcfbf45 100644
+index de5d773b..499105b5 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -112,6 +112,13 @@ if(BUILD_SHARED_LIBS)
@@ -17,7 +17,7 @@ index 41c28623..4bcfbf45 100644
      OUTPUT_NAME "rime" PREFIX "lib"
      ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/lib)
 diff --git a/src/rime/engine.cc b/src/rime/engine.cc
-index c73bb2f8..eadac29e 100644
+index 2628fa11..52a84075 100644
 --- a/src/rime/engine.cc
 +++ b/src/rime/engine.cc
 @@ -122,7 +122,6 @@ class ConcreteEngine : public Engine {
@@ -29,7 +29,7 @@ index c73bb2f8..eadac29e 100644
  
  // implementations
 diff --git a/src/rime/engine.h b/src/rime/engine.h
-index 80ff2703..4e903288 100644
+index be2a99e9..091942aa 100644
 --- a/src/rime/engine.h
 +++ b/src/rime/engine.h
 @@ -16,6 +16,7 @@ namespace rime {
@@ -40,7 +40,7 @@ index 80ff2703..4e903288 100644
  
  class Engine : public Messenger {
   public:
-@@ -36,6 +37,7 @@ class Engine : public Messenger {
+@@ -38,6 +39,7 @@ class Engine : public Messenger {
    void set_active_engine(Engine* engine = nullptr) { active_engine_ = engine; }
  
    RIME_DLL static Engine* Create();
@@ -49,10 +49,10 @@ index 80ff2703..4e903288 100644
   protected:
    Engine();
 diff --git a/src/rime/lever/deployment_tasks.cc b/src/rime/lever/deployment_tasks.cc
-index 344c2b3c..90971c77 100644
+index 0b38c256..be937e12 100644
 --- a/src/rime/lever/deployment_tasks.cc
 +++ b/src/rime/lever/deployment_tasks.cc
-@@ -474,17 +474,6 @@ static bool ConfigNeedsUpdate(Config* config) {
+@@ -475,17 +475,6 @@ static bool ConfigNeedsUpdate(Config* config) {
  }
  
  bool ConfigFileUpdate::Run(Deployer* deployer) {
@@ -87,10 +87,10 @@ index a69ae741..e3032958 100644
    time_t last_active_time_ = 0;
    string commit_text_;
  };
-diff --git a/src/rime_api_impl.cc b/src/rime_api_impl.cc
-index 2a4aed51..35b5856c 100644
---- a/src/rime_api_impl.cc
-+++ b/src/rime_api_impl.cc
+diff --git a/src/rime_api_impl.h b/src/rime_api_impl.h
+index 31cbd839..220f3cf7 100644
+--- a/src/rime_api_impl.h
++++ b/src/rime_api_impl.h
 @@ -17,6 +17,8 @@
  #include <rime/setup.h>
  #include <rime/signature.h>
@@ -100,7 +100,7 @@ index 2a4aed51..35b5856c 100644
  
  using namespace rime;
  
-@@ -431,6 +433,13 @@ RIME_DEPRECATED void RimeSetOption(RimeSessionId session_id,
+@@ -432,6 +434,13 @@ RIME_DEPRECATED void RimeSetOption(RimeSessionId session_id,
    if (!ctx)
      return;
    ctx->set_option(option, !!value);
