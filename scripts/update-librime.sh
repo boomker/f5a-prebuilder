@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# Update the librime submodule to the tip of boomker/librime master and keep
-# patches/librime.patch in sync, committing both in the same commit.
+# Update librime from boomker/librime master and the prediction plugin from
+# boomker/librime-predict main, keeping both patches and pins in one commit.
 #
 # Usage:
 #   scripts/update-librime.sh [--fix-patch] [--push] [--dry-run]
 #
-#   --fix-patch  Follow upstream file renames, then adapt patches/librime.patch
+#   --fix-patch  Follow upstream file renames, then adapt each dependency's patch
 #                with `git apply --3way` and regenerate the patch file. Conflicting
 #                hunks that only add lines are re-anchored on the new upstream
 #                side, so upstream refactors of the surrounding code do not
@@ -14,15 +14,16 @@
 #   --push       Push the resulting commit to origin.
 #   --dry-run    Only report whether an update is available; change nothing.
 #
-# The submodule and the patch must always be committed together: CI checks
-# that the patch applies to the pinned librime revision, so a pointer bump
-# without the matching patch (or vice versa) fails the build.
+# Each submodule and its patch must always be committed together. CI checks
+# both patches against the pinned revisions before building.
 
 set -euo pipefail
 
-SUBMODULE=librime
-PATCH=patches/librime.patch
-UPSTREAM_BRANCH=master
+SUBMODULES=(librime librime-predict-leveldb)
+PATCHES=(patches/librime.patch patches/librime-predict.patch)
+UPSTREAM_BRANCHES=(master main)
+OLD_SHAS=()
+NEW_SHAS=()
 
 FIX_PATCH=0
 DO_PUSH=0
@@ -50,44 +51,65 @@ REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) ||
   die "not inside a git repository"
 cd "$REPO_ROOT"
 
-[ -f "$PATCH" ] || die "$PATCH not found"
-
 # --- preconditions -----------------------------------------------------------
 
 git rev-parse --verify -q HEAD >/dev/null || die "repository has no commits"
 
-if [ ! -e "$SUBMODULE/.git" ]; then
-  info "initializing $SUBMODULE submodule"
-  git submodule update --init -- "$SUBMODULE"
-fi
+for index in "${!SUBMODULES[@]}"; do
+  SUBMODULE=${SUBMODULES[$index]}
+  PATCH=${PATCHES[$index]}
+  [ -f "$PATCH" ] || die "$PATCH not found"
 
-if [ -n "$(git -C "$SUBMODULE" status --porcelain)" ]; then
-  die "$SUBMODULE has uncommitted changes; commit them or run 'git -C $SUBMODULE checkout .' first"
-fi
+  if [ ! -e "$SUBMODULE/.git" ]; then
+    [ "$DRY_RUN" -eq 0 ] || die "initialize $SUBMODULE before running --dry-run"
+    info "initializing $SUBMODULE submodule"
+    git submodule update --init -- "$SUBMODULE"
+  fi
 
-if ! git diff --quiet -- "$PATCH" || ! git diff --cached --quiet -- "$PATCH"; then
-  die "$PATCH has uncommitted changes; commit or discard them first"
-fi
+  if [ -n "$(git -C "$SUBMODULE" status --porcelain)" ]; then
+    die "$SUBMODULE has uncommitted changes; commit them or run 'git -C $SUBMODULE checkout .' first"
+  fi
 
-if ! git diff --cached --quiet -- "$SUBMODULE"; then
-  die "$SUBMODULE pointer is already staged; commit or reset it first"
-fi
+  if ! git diff --quiet -- "$PATCH" || ! git diff --cached --quiet -- "$PATCH"; then
+    die "$PATCH has uncommitted changes; commit or discard them first"
+  fi
 
-OLD_SHA=$(git -C "$SUBMODULE" rev-parse HEAD)
+  if ! git diff --cached --quiet -- "$SUBMODULE"; then
+    die "$SUBMODULE pointer is already staged; commit or reset it first"
+  fi
 
-info "fetching boomker/librime $UPSTREAM_BRANCH"
-git -C "$SUBMODULE" fetch --quiet origin "$UPSTREAM_BRANCH"
-NEW_SHA=$(git -C "$SUBMODULE" rev-parse "origin/$UPSTREAM_BRANCH")
+  OLD_SHAS[$index]=$(git -C "$SUBMODULE" rev-parse HEAD)
+done
 
-if [ "$OLD_SHA" = "$NEW_SHA" ]; then
-  info "librime already at ${NEW_SHA:0:7}"
-  git -C "$SUBMODULE" apply --check "../$PATCH" ||
-    die "librime is up to date but $PATCH does not apply; fix the patch first"
+HAS_UPDATE=0
+for index in "${!SUBMODULES[@]}"; do
+  SUBMODULE=${SUBMODULES[$index]}
+  UPSTREAM_BRANCH=${UPSTREAM_BRANCHES[$index]}
+  OLD_SHA=${OLD_SHAS[$index]}
+  git submodule sync -- "$SUBMODULE"
+  info "fetching $SUBMODULE origin/$UPSTREAM_BRANCH"
+  git -C "$SUBMODULE" fetch --quiet origin "$UPSTREAM_BRANCH"
+  NEW_SHA=$(git -C "$SUBMODULE" rev-parse "origin/$UPSTREAM_BRANCH")
+  NEW_SHAS[$index]=$NEW_SHA
+
+  if [ "$OLD_SHA" = "$NEW_SHA" ]; then
+    info "$SUBMODULE already at ${NEW_SHA:0:7}"
+  else
+    HAS_UPDATE=1
+    info "$SUBMODULE: ${OLD_SHA:0:7} -> ${NEW_SHA:0:7}"
+    git -C "$SUBMODULE" log --oneline --no-decorate "$OLD_SHA..$NEW_SHA" | sed 's/^/    /'
+  fi
+done
+
+if [ "$HAS_UPDATE" -eq 0 ]; then
+  for index in "${!SUBMODULES[@]}"; do
+    SUBMODULE=${SUBMODULES[$index]}
+    PATCH=${PATCHES[$index]}
+    git -C "$SUBMODULE" apply --check "../$PATCH" ||
+      die "$SUBMODULE is up to date but $PATCH does not apply; fix the patch first"
+  done
   exit 0
 fi
-
-info "librime: ${OLD_SHA:0:7} -> ${NEW_SHA:0:7}"
-git -C "$SUBMODULE" log --oneline --no-decorate "$OLD_SHA..$NEW_SHA" | sed 's/^/    /'
 
 if [ "$DRY_RUN" -eq 1 ]; then
   info "dry run: no changes made"
@@ -101,27 +123,27 @@ COMMITTED=0
 
 rollback() {
   set +e
-  git -C "$SUBMODULE" reset -q --hard
-  git -C "$SUBMODULE" clean -qfd
-  git -C "$SUBMODULE" checkout -q --detach "$OLD_SHA"
-  git reset -q HEAD -- "$SUBMODULE" "$PATCH"
-  git checkout -q -- "$PATCH"
+  for index in "${!SUBMODULES[@]}"; do
+    SUBMODULE=${SUBMODULES[$index]}
+    git -C "$SUBMODULE" reset -q --hard
+    git -C "$SUBMODULE" clean -qfd
+    git -C "$SUBMODULE" checkout -q --detach --recurse-submodules "${OLD_SHAS[$index]}"
+    git -C "$SUBMODULE" submodule update --init --recursive
+  done
+  git reset -q HEAD -- "${SUBMODULES[@]}" "${PATCHES[@]}"
+  git checkout -q -- "${PATCHES[@]}"
 }
 
 on_exit() {
   local rc=$?
   if [ "$rc" -ne 0 ] && [ "$MUTATED" -eq 1 ] && [ "$COMMITTED" -eq 0 ]; then
-    warn "rolling back librime pointer and $PATCH"
+    warn "rolling back librime and prediction plugin pointers and patches"
     rollback
   fi
 }
 trap on_exit EXIT
 
-git -C "$SUBMODULE" checkout -q --detach "$NEW_SHA"
-
 # --- keep the patch applicable ----------------------------------------------
-
-PATCH_CHANGED=0
 
 # `git apply --3way` labels the checked-out revision ("ours") upstream and the
 # patched result ("theirs") the patch.  Upstream routinely refactors the lines
@@ -297,62 +319,70 @@ resolve_conflicts() {
   done <<<"$conflicted"
 }
 
-if git -C "$SUBMODULE" apply --check "../$PATCH" 2>/dev/null; then
-  info "$PATCH applies cleanly"
-else
-  if [ "$FIX_PATCH" -eq 0 ]; then
-    git -C "$SUBMODULE" apply --check "../$PATCH" || true
-    die "$PATCH no longer applies at ${NEW_SHA:0:7}; re-run with --fix-patch or update the patch manually"
+for index in "${!SUBMODULES[@]}"; do
+  SUBMODULE=${SUBMODULES[$index]}
+  PATCH=${PATCHES[$index]}
+  OLD_SHA=${OLD_SHAS[$index]}
+  NEW_SHA=${NEW_SHAS[$index]}
+  if [ "$OLD_SHA" != "$NEW_SHA" ]; then
+    git -C "$SUBMODULE" checkout -q --detach "$NEW_SHA"
+    git -C "$SUBMODULE" submodule update --init --recursive
   fi
 
-  retarget_patch_renames || die "cannot retarget $PATCH to upstream file renames"
-  old_files=$(sed -n 's|^diff --git a/\(.*\) b/.*|\1|p' "$PATCH" | sort)
+  if git -C "$SUBMODULE" apply --check "../$PATCH" 2>/dev/null; then
+    info "$PATCH applies cleanly"
+  else
+    if [ "$FIX_PATCH" -eq 0 ]; then
+      git -C "$SUBMODULE" apply --check "../$PATCH" || true
+      die "$PATCH no longer applies at ${NEW_SHA:0:7}; re-run with --fix-patch or update the patch manually"
+    fi
 
-  info "$PATCH no longer applies; attempting a 3-way merge"
-  set +e
-  git -C "$SUBMODULE" apply --3way "../$PATCH"
-  merge_status=$?
-  set -e
-  if [ "$merge_status" -ne 0 ]; then
-    resolve_conflicts ||
-      die "3-way merge failed; resolve the conflicts manually and regenerate $PATCH"
-  fi
+    retarget_patch_renames || die "cannot retarget $PATCH to upstream file renames"
+    old_files=$(sed -n 's|^diff --git a/\(.*\) b/.*|\1|p' "$PATCH" | sort)
 
-  git -C "$SUBMODULE" diff HEAD >"$PATCH"
-  git -C "$SUBMODULE" reset -q --hard
-  git -C "$SUBMODULE" clean -qfd
-  PATCH_CHANGED=1
+    info "$PATCH no longer applies; attempting a 3-way merge"
+    set +e
+    git -C "$SUBMODULE" apply --3way "../$PATCH"
+    merge_status=$?
+    set -e
+    if [ "$merge_status" -ne 0 ]; then
+      resolve_conflicts ||
+        die "3-way merge failed; resolve the conflicts manually and regenerate $PATCH"
+    fi
 
-  # Make sure no hunk/file was silently dropped by the 3-way merge.
-  new_files=$(sed -n 's|^diff --git a/\(.*\) b/.*|\1|p' "$PATCH" | sort)
-  [ -n "$new_files" ] || die "regenerated patch is empty"
-  if [ "$old_files" != "$new_files" ]; then
-    die "regenerated patch touches a different set of files than the original:
+    git -C "$SUBMODULE" diff HEAD >"$PATCH"
+    git -C "$SUBMODULE" reset -q --hard
+    git -C "$SUBMODULE" clean -qfd
+
+    # Make sure no hunk/file was silently dropped by the 3-way merge.
+    new_files=$(sed -n 's|^diff --git a/\(.*\) b/.*|\1|p' "$PATCH" | sort)
+    [ -n "$new_files" ] || die "regenerated patch is empty"
+    if [ "$old_files" != "$new_files" ]; then
+      die "regenerated patch touches a different set of files than the original:
 --- old ---
 $old_files
 --- new ---
 $new_files"
+    fi
+
+    git -C "$SUBMODULE" apply --check "../$PATCH" ||
+      die "regenerated patch does not apply cleanly; review $PATCH manually"
+
+    info "regenerated $PATCH; review it with: git diff -- $PATCH"
   fi
-
-  git -C "$SUBMODULE" apply --check "../$PATCH" ||
-    die "regenerated patch does not apply cleanly; review $PATCH manually"
-
-  info "regenerated $PATCH; review it with: git diff -- $PATCH"
-fi
+done
 
 # --- commit ------------------------------------------------------------------
 
 BRANCH=$(git branch --show-current)
 [ -n "$BRANCH" ] || die "not on a branch; refusing to commit"
 
-git add -- "$SUBMODULE" "$PATCH"
+git add -- "${SUBMODULES[@]}" "${PATCHES[@]}"
 
-if [ "$PATCH_CHANGED" -eq 1 ]; then
-  git commit -q -m "chore: update librime to ${NEW_SHA:0:7}" \
-    -m "Adapt $PATCH to the new revision."
-else
-  git commit -q -m "chore: update librime to ${NEW_SHA:0:7}"
-fi
+git commit -q --only -m "chore: update librime and prediction plugin" \
+  -m "librime: ${NEW_SHAS[0]}
+librime-predict: ${NEW_SHAS[1]}" \
+  -- "${SUBMODULES[@]}" "${PATCHES[@]}"
 COMMITTED=1
 
 info "committed: $(git log -1 --format='%h %s')"
