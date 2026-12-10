@@ -2,17 +2,12 @@ diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index de5d773b..499105b5 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -112,6 +112,13 @@ if(BUILD_SHARED_LIBS)
+@@ -112,6 +112,8 @@ if(BUILD_SHARED_LIBS)
  else()
    add_library(rime-static STATIC ${rime_src})
    target_link_libraries(rime-static PUBLIC ${rime_deps} PRIVATE rime-build-options)
 +  target_compile_options(rime-static PRIVATE "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
 +  target_compile_definitions(rime-static PRIVATE BOOST_DISABLE_CURRENT_LOCATION BOOST_ALL_NO_EMBEDDED_GDB_SCRIPTS)
-+  if(ENABLE_LOGGING)
-+    # Keep the installed archive self-contained for its private logging dependency.
-+    target_sources(rime-static PRIVATE $<TARGET_OBJECTS:spdlog>)
-+    target_compile_options(spdlog PRIVATE "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
-+  endif()
    set_target_properties(rime-static PROPERTIES
      OUTPUT_NAME "rime" PREFIX "lib"
      ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/lib)
