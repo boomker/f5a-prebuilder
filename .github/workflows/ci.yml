@@ -105,6 +105,7 @@ jobs:
         with:
           path: prebuilt
           repository: boomker/f5a-prebuilt
+          ref: f5a-swan
           token: ${{ secrets.PREBUILT_REPO_TOKEN }}
 
       - name: Push to boomker/f5a-prebuilt
@@ -120,4 +121,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
           git diff-index --quiet HEAD || git commit -m "Auto update"
-          git push --set-upstream origin "HEAD:master" --follow-tags --atomic
+          git push --set-upstream origin "HEAD:f5a-swan" --follow-tags --atomic
